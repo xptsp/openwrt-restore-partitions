@@ -24,6 +24,18 @@ under Utilities in `make menuconfig`. Build it with the OpenWrt build system, fo
 The package declares dependencies on `sfdisk` and `partx-utils`. The configuration file is 
 registered as a package conffile so it can be preserved across upgrades.
 
+## GitHub Actions builds
+
+Pushing a Git tag builds the package using the official OpenWrt SDKs for
+`aarch64_cortex-a72`, `aarch64_cortex-a53`, and `x86_64`. The workflow currently
+pins OpenWrt 24.10.0 and 25.12.6. Each build uploads a separate workflow artifact
+named `restore-partitions-<release>-<arch>`.
+
+OpenWrt 24.10 produces `.ipk` packages and 25.12 produces `.apk` packages.
+Package versions come from `PKG_VERSION` and `PKG_RELEASE` in `Makefile`.
+Update those fields before tagging when publishing a new package version.
+The workflow checks SDK downloads against pinned SHA-256 checksums.
+
 ## Usage
 
 On the device, inspect the saved entries:

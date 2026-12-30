@@ -1,0 +1,116 @@
+name: Build OpenWrt package
+
+on:
+  push:
+    tags:
+      - '**'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # SDK checksums are from the corresponding OpenWrt release directories.
+        include:
+          - release: '24.10.0'
+            arch: aarch64_cortex-a72
+            target: bcm27xx/bcm2711
+            sdk_target: bcm27xx-bcm2711
+            gcc: '13.3.0'
+            sha256: 1605323033dc86689e1ecf0b3c4b91aa4782e361d02e232f1006d322100d49a9
+          - release: '24.10.0'
+            arch: aarch64_cortex-a53
+            target: bcm27xx/bcm2710
+            sdk_target: bcm27xx-bcm2710
+            gcc: '13.3.0'
+            sha256: 0c32f7961f30e17f5896c59ab533a93c41673a556d883137e63cbfb380ae4468
+          - release: '24.10.0'
+            arch: x86_64
+            target: x86/64
+            sdk_target: x86-64
+            gcc: '13.3.0'
+            sha256: 94f55f15599b57e3b341681d6deffa8e6ce38fc829e0ed14ad5c4f4a4d85a4dc
+          - release: '25.12.6'
+            arch: aarch64_cortex-a72
+            target: bcm27xx/bcm2711
+            sdk_target: bcm27xx-bcm2711
+            gcc: '14.3.0'
+            sha256: d5faf36e92bc7311f138607606e8dd9fc4a6bda3fcf5277b0a5647515758df8e
+          - release: '25.12.6'
+            arch: aarch64_cortex-a53
+            target: bcm27xx/bcm2710
+            sdk_target: bcm27xx-bcm2710
+            gcc: '14.3.0'
+            sha256: 9b10b56e766edc47d1cca5ebd44918777516b67a0878dbc43950ecc445217462
+          - release: '25.12.6'
+            arch: x86_64
+            target: x86/64
+            sdk_target: x86-64
+            gcc: '14.3.0'
+            sha256: 1864152619092e781fa36a401960c8e9ae42d6a364c44ee5f0b197ca5f3c0fcc
+    name: OpenWrt ${{ matrix.release }} / ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install SDK prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison gawk gettext \
+            libncurses-dev libssl-dev python3-setuptools rsync unzip zlib1g-dev \
+            file wget zstd time
+
+      - name: Download and verify OpenWrt SDK
+        env:
+          RELEASE: ${{ matrix.release }}
+          TARGET: ${{ matrix.target }}
+          SDK_TARGET: ${{ matrix.sdk_target }}
+          GCC: ${{ matrix.gcc }}
+          SDK_SHA256: ${{ matrix.sha256 }}
+        run: |
+          sdk="openwrt-sdk-${RELEASE}-${SDK_TARGET}_gcc-${GCC}_musl.Linux-x86_64.tar.zst"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/sdk.tar.zst" \
+            "https://downloads.openwrt.org/releases/${RELEASE}/targets/${TARGET}/${sdk}"
+          printf '%s  %s\n' "$SDK_SHA256" "$RUNNER_TEMP/sdk.tar.zst" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/openwrt-sdk"
+          tar --zstd -xf "$RUNNER_TEMP/sdk.tar.zst" --strip-components=1 -C "$RUNNER_TEMP/openwrt-sdk"
+
+      - name: Install SDK feeds
+        run: |
+          cd "$RUNNER_TEMP/openwrt-sdk"
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Build package
+        run: |
+          sdk="$RUNNER_TEMP/openwrt-sdk"
+          mkdir -p "$sdk/package/restore-partitions"
+          cp Makefile "$sdk/package/restore-partitions/"
+          cp -a files "$sdk/package/restore-partitions/"
+          cd "$sdk"
+          touch .config
+          sed -i '/^CONFIG_PACKAGE_restore-partitions=/d; /^# CONFIG_PACKAGE_restore-partitions is not set/d' .config
+          echo 'CONFIG_PACKAGE_restore-partitions=m' >> .config
+          make defconfig
+          make -j2 package/restore-partitions/compile V=s
+
+      - name: Collect package
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p dist
+          find "$RUNNER_TEMP/openwrt-sdk/bin/packages" -type f \
+            \( -name 'restore-partitions_*.ipk' -o -name 'restore-partitions-*.apk' \) \
+            -exec cp -t dist {} +
+          test "$(find dist -type f | wc -l)" -eq 1
+          ls -lh dist
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: restore-partitions-${{ matrix.release }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
