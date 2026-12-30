@@ -1,0 +1,37 @@
+#!/bin/sh
+
+CONF="/etc/partitions.conf"
+CHANGED_DEVS=""
+
+[ -f "$CONF" ] || exit 0
+
+while IFS= read -r LINE; do
+	case "$LINE" in
+		/dev/*) ;;
+		*) continue ;;
+	esac
+
+	# Extract partition device (e.g., /dev/nvme0n1p3 or /dev/mmcblk0p3)
+	PART_DEV=$(echo "$LINE" | awk '{print $1}')
+
+	# Derive parent block device (strip p<num> for nvme/mmcblk, or <num> for sdX)
+	DEV=$(echo "$PART_DEV" | sed -E 's/p([0-9]+)$//; s/([a-zA-Z])[0-9]+$/\1/')
+
+	[ -b "$DEV" ] || continue
+
+	# Check if partition already exists in the current partition table
+	if ! sfdisk -d "$DEV" 2>/dev/null | grep -q "^${PART_DEV}[[:space:]]*:"; then
+		logger -t restore-partitions "Restoring $PART_DEV on $DEV"
+		echo "$LINE" | sfdisk --append --no-reread --wipe never "$DEV" >/dev/null 2>&1
+		case " $CHANGED_DEVS " in
+			*" $DEV "*) ;;
+			*) CHANGED_DEVS="$CHANGED_DEVS $DEV" ;;
+		esac
+	fi
+done < "$CONF"
+
+for DEV in $CHANGED_DEVS; do
+	partx -u "$DEV" >/dev/null 2>&1 || partprobe "$DEV" >/dev/null 2>&1
+done
+
+exit 0

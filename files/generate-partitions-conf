@@ -1,0 +1,31 @@
+#!/bin/sh
+
+DEV="$1"
+OUT="${2:-/etc/partitions.conf}"
+
+# Auto-detect the active boot disk if none is specified
+if [ -z "$DEV" ] && [ -f /lib/upgrade/common.sh ]; then
+	. /lib/functions.sh
+	. /lib/upgrade/common.sh
+	if export_bootdevice && export_partdevice diskdev 0; then
+		DEV="/dev/$diskdev"
+	fi
+fi
+
+[ -n "$DEV" ] || DEV="/dev/nvme0n1"
+[ -b "$DEV" ] || { echo "Error: $DEV is not a block device" >&2; exit 1; }
+
+mkdir -p "$(dirname "$OUT")"
+
+# Export sfdisk dump, keeping only extra partition lines (excluding p1, p2, p128)
+sfdisk -d "$DEV" | awk '
+	/^\/dev\// {
+		# Extract partition number from device path (handles nvme0n1p3, mmcblk0p3, sda3)
+		part = $1
+		sub(/^.*[^0-9]/, "", part)
+		if (part == 1 || part == 2 || part == 128) next
+		print $0
+	}
+' > "$OUT"
+
+logger -t restore-partitions "Generated $OUT from $DEV using sfdisk"
