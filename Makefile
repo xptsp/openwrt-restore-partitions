@@ -11,6 +11,7 @@ define Package/restore-partitions
   CATEGORY:=Utilities
   TITLE:=Restore missing GPT partitions on firstboot
   DEPENDS:=+sfdisk +partx-utils
+  PKGARCH:=all
 endef
 
 define Package/restore-partitions/description
